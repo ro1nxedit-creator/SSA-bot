@@ -25,7 +25,11 @@ public static class BundledPayload
     private const string ResourceName = "SSABot.Payload.zip";
 
     private static readonly object _sync = new object();
+    private static readonly HashSet<string> _unresolved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     private static bool _initialized;
+
+    [ThreadStatic]
+    private static bool _resolvingAssembly;
 
     public static string PayloadRoot { get; private set; } = string.Empty;
 
@@ -136,6 +140,11 @@ public static class BundledPayload
         if (string.IsNullOrEmpty(fullName))
             return null;
 
+        // Assembly.Load raises the same events again when an assembly cannot be found, so protect
+        // against infinite recursion (a stack overflow would kill the process).
+        if (_resolvingAssembly)
+            return null;
+
         string simpleName;
 
         try
@@ -150,13 +159,33 @@ public static class BundledPayload
         if (string.IsNullOrEmpty(simpleName))
             return null;
 
-        // Already loaded? Then let the runtime deal with it.
+        lock (_sync)
+        {
+            if (_unresolved.Contains(simpleName))
+                return null;
+        }
+
+        _resolvingAssembly = true;
+
+        try
+        {
+            return ResolveCore(simpleName);
+        }
+        finally
+        {
+            _resolvingAssembly = false;
+        }
+    }
+
+    private static Assembly ResolveCore(string simpleName)
+    {
+        // Already loaded (by the bundle or by another plugin)? Reuse that instance.
         foreach (var loaded in AppDomain.CurrentDomain.GetAssemblies())
         {
             try
             {
                 if (string.Equals(loaded.GetName().Name, simpleName, StringComparison.OrdinalIgnoreCase))
-                    return null;
+                    return loaded;
             }
             catch
             {
@@ -197,6 +226,12 @@ public static class BundledPayload
             {
                 // ignored
             }
+        }
+
+        // Remember the miss, so the same name is not probed over and over again.
+        lock (_sync)
+        {
+            _unresolved.Add(simpleName);
         }
 
         return null;
