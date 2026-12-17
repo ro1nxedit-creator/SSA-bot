@@ -30,6 +30,7 @@ public static class WorkerHost
     private static readonly object _logsLock = new object();
 
     private static Main _main;
+    private static Timer _watchdog;
     private static WorkerPipeServer _server;
     private static string _slotId = "default";
     private static string _stage = "starting";
@@ -37,7 +38,7 @@ public static class WorkerHost
     private static string _statusText = string.Empty;
     private static bool _bootStarted;
 
-    public static void Initialize(Main main, string slotId)
+    public static void Initialize(Main main, string slotId, int parentProcessId = 0)
     {
         _main = main;
         _slotId = string.IsNullOrWhiteSpace(slotId) ? "default" : slotId.Trim();
@@ -50,6 +51,9 @@ public static class WorkerHost
         _server = new WorkerPipeServer(PipeNames.ForSlot(_slotId), Handle);
         _server.Start();
 
+        if (parentProcessId > 0)
+            StartParentWatchdog(parentProcessId);
+
         _main.Shown += (sender, args) =>
         {
             if (_bootStarted)
@@ -58,6 +62,32 @@ public static class WorkerHost
             _bootStarted = true;
             _ = BootAsync();
         };
+    }
+
+    /// <summary>
+    ///     Makes sure a worker never outlives the manager (no orphan bot processes).
+    /// </summary>
+    private static void StartParentWatchdog(int parentProcessId)
+    {
+        _watchdog = new Timer(
+            _ =>
+            {
+                try
+                {
+                    using (Process.GetProcessById(parentProcessId))
+                    {
+                        // still alive
+                    }
+                }
+                catch
+                {
+                    Environment.Exit(0);
+                }
+            },
+            null,
+            5000,
+            5000
+        );
     }
 
     private static void AddLog(string message, LogLevel level)

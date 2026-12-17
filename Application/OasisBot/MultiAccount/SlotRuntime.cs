@@ -144,6 +144,16 @@ public sealed class SlotRuntime : IDisposable
 
         builder.Append(Slot.LaunchClientless ? " --launch-clientless" : " --launch-client");
 
+        try
+        {
+            builder.Append(" --parent ");
+            builder.Append(System.Diagnostics.Process.GetCurrentProcess().Id);
+        }
+        catch
+        {
+            // ignored
+        }
+
         return builder.ToString();
     }
 

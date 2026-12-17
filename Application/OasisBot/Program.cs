@@ -61,6 +61,9 @@ internal static class Program
         [Option("slot", Required = false, HelpText = "Identifier of the multi account slot (worker mode)")]
         public string Slot { get; set; }
 
+        [Option("parent", Required = false, HelpText = "Process id of the multi account manager (worker mode)")]
+        public int Parent { get; set; }
+
         [Option('h', "help", Required = false, HelpText = "Show help message.")]
         public bool Help { get; set; }
     }
@@ -170,7 +173,7 @@ internal static class Program
         var mainForm = new Main();
         mainForm.EnterWorkerMode();
 
-        WorkerHost.Initialize(mainForm, options.Slot);
+        WorkerHost.Initialize(mainForm, options.Slot, options.Parent);
 
         Application.Run(mainForm);
     }
