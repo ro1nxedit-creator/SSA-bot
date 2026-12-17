@@ -47,7 +47,8 @@ The generated `OasisBot-Source.zip` is included in the extracted runtime and is 
 
 The `Windows Release` workflow builds the executable on a Windows GitHub Actions runner and uploads it directly to a GitHub Release. It does **not** upload or retain Actions artifacts.
 
-- Push a version tag such as `v0.1.0` to build and publish that release.
+- Push a version tag such as `v0.1.0` to build and publish a stable release.
+- Push the configured development branch to publish a numbered `v0.1.0-preview.N` prerelease.
 - Or run **Actions → Windows Release → Run workflow** and enter a release tag.
 
 The tag must match the versions in `package.json`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.toml`. The release contains the single-file app, the matching OasisBot source archive, and SHA-256 checksums.

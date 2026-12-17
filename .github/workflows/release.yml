@@ -2,6 +2,8 @@ name: Windows Release
 
 on:
   push:
+    branches:
+      - "arena/570bd438-ssa-bot"
     tags:
       - "v*"
   workflow_dispatch:
@@ -55,12 +57,18 @@ jobs:
         id: release
         shell: pwsh
         run: |
-          $tag = $env:RELEASE_TAG.Trim()
+          $packageVersion = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_TYPE -eq 'branch') {
+            $tag = "v$packageVersion-preview.$env:GITHUB_RUN_NUMBER"
+          }
+          else {
+            $tag = $env:RELEASE_TAG.Trim()
+          }
           if ($tag -notmatch '^v(?<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$') {
             throw "Release tag must use semantic version format, for example v0.1.0. Received: $tag"
           }
           $version = $Matches.version
-          $packageVersion = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $coreVersion = $version.Split('-')[0]
           $tauriVersion = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
           $cargoText = Get-Content src-tauri/Cargo.toml -Raw
           $cargoVersion = [regex]::Match($cargoText, '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
@@ -69,8 +77,8 @@ jobs:
             @{ Name = 'tauri.conf.json'; Version = $tauriVersion },
             @{ Name = 'Cargo.toml'; Version = $cargoVersion }
           )) {
-            if ($entry.Version -ne $version) {
-              throw "$($entry.Name) has version $($entry.Version), but release tag $tag requires $version. Update the project versions first."
+            if ($entry.Version -ne $coreVersion) {
+              throw "$($entry.Name) has version $($entry.Version), but release tag $tag requires core version $coreVersion. Update the project versions first."
             }
           }
           "tag=$tag" >> $env:GITHUB_OUTPUT
@@ -82,6 +90,8 @@ jobs:
 
       - name: Prepare release assets
         shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: |
           $assetDirectory = Join-Path $env:GITHUB_WORKSPACE 'release-assets'
           New-Item -ItemType Directory -Force -Path $assetDirectory | Out-Null
