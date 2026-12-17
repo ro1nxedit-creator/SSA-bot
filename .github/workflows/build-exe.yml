@@ -96,10 +96,12 @@ jobs:
           $smallHelp = Start-Process -FilePath $smallExe -ArgumentList "--help" -PassThru -Wait `
               -RedirectStandardOutput small-help.txt -RedirectStandardError small-help.err.txt
           $smallOut = if (Test-Path small-help.txt) { Get-Content small-help.txt -Raw } else { "" }
+          if (Test-Path small-help.err.txt) { $smallOut += Get-Content small-help.err.txt -Raw }
 
           Note "SMOKE small exe exit" "$($smallHelp.ExitCode)"
 
-          if ($smallHelp.ExitCode -eq 0 -and $smallOut -match "worker") {
+          # CommandLineParser reports --help as a parse failure, so 1 is fine.
+          if ($smallHelp.ExitCode -in 0, 1 -and $smallOut -match "worker") {
             $exe = $smallExe
             Note "SMOKE small exe" "works, using it for the manager/worker test"
           } else {
