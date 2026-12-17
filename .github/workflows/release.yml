@@ -1,0 +1,127 @@
+name: Windows Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Release tag, for example v0.1.0"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: oasis-control-release-${{ github.event.inputs.tag_name || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Build and publish Windows release
+    runs-on: windows-latest
+    timeout-minutes: 150
+    env:
+      RELEASE_TAG: ${{ github.event.inputs.tag_name || github.ref_name }}
+
+    steps:
+      - name: Check out Oasis Control
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Set up Rust for Tauri
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Validate release tag and project versions
+        id: release
+        shell: pwsh
+        run: |
+          $tag = $env:RELEASE_TAG.Trim()
+          if ($tag -notmatch '^v(?<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$') {
+            throw "Release tag must use semantic version format, for example v0.1.0. Received: $tag"
+          }
+          $version = $Matches.version
+          $packageVersion = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tauriVersion = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $cargoText = Get-Content src-tauri/Cargo.toml -Raw
+          $cargoVersion = [regex]::Match($cargoText, '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+          foreach ($entry in @(
+            @{ Name = 'package.json'; Version = $packageVersion },
+            @{ Name = 'tauri.conf.json'; Version = $tauriVersion },
+            @{ Name = 'Cargo.toml'; Version = $cargoVersion }
+          )) {
+            if ($entry.Version -ne $version) {
+              throw "$($entry.Name) has version $($entry.Version), but release tag $tag requires $version. Update the project versions first."
+            }
+          }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Build the bundled single-file executable
+        shell: pwsh
+        run: .\scripts\build-one-exe.ps1
+
+      - name: Prepare release assets
+        shell: pwsh
+        run: |
+          $assetDirectory = Join-Path $env:GITHUB_WORKSPACE 'release-assets'
+          New-Item -ItemType Directory -Force -Path $assetDirectory | Out-Null
+
+          $executable = Join-Path $env:GITHUB_WORKSPACE 'src-tauri\target\release\oasis-control.exe'
+          $sourceArchive = Join-Path $env:GITHUB_WORKSPACE 'build\OasisBot-Source.zip'
+          if (-not (Test-Path $executable)) { throw "The Tauri executable was not found: $executable" }
+          if (-not (Test-Path $sourceArchive)) { throw "The matching OasisBot source archive was not found: $sourceArchive" }
+
+          $releaseExecutable = "Oasis-Control-$env:RELEASE_TAG-Windows-x64.exe"
+          Copy-Item -LiteralPath $executable -Destination (Join-Path $assetDirectory $releaseExecutable) -Force
+          Copy-Item -LiteralPath $sourceArchive -Destination (Join-Path $assetDirectory 'OasisBot-Source.zip') -Force
+
+          $checksums = Get-ChildItem -Path $assetDirectory -File | ForEach-Object {
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          }
+          $checksums | Set-Content -Encoding ascii (Join-Path $assetDirectory 'checksums.txt')
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Oasis Control ${{ steps.release.outputs.tag }}
+          body: |
+            ## Downloads
+
+            - **Oasis-Control-${{ steps.release.outputs.tag }}-Windows-x64.exe** — single-file Windows desktop app with the OasisBot engine embedded.
+            - **OasisBot-Source.zip** — matching source for the bundled AGPL-3.0 engine and account-selection patch.
+            - **checksums.txt** — SHA-256 checksums for the release files.
+
+            On first launch, Oasis Control extracts the bundled engine and source into the current user's AppData folder. WebView2 Runtime is required on the target PC.
+          files: |
+            release-assets/Oasis-Control-${{ steps.release.outputs.tag }}-Windows-x64.exe
+            release-assets/OasisBot-Source.zip
+            release-assets/checksums.txt
+          fail_on_unmatched_files: true
+          overwrite_files: true
+          draft: false
+          prerelease: ${{ contains(steps.release.outputs.tag, '-') }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

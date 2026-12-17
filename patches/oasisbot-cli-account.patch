@@ -1,0 +1,29 @@
+diff --git a/Application/OasisBot/Program.cs b/Application/OasisBot/Program.cs
+index b043270..50ce6e4 100644
+--- a/Application/OasisBot/Program.cs
++++ b/Application/OasisBot/Program.cs
+@@ -200,6 +200,7 @@ internal static class Program
+-                if (!string.IsNullOrEmpty(options.Character))
+-                {
+-                    var character = options.Character;
+-                    ProfileManager.SelectedCharacter = character;
+-                    Log.Debug($"Selected character by args: {character}");
+-                }
++            }
++
++            if (!string.IsNullOrEmpty(options.Character))
++            {
++                var character = options.Character;
++                ProfileManager.SelectedCharacter = character;
++                Log.Debug($"Selected character by args: {character}");
+diff --git a/Plugins/RSBot.General/Components/AutoLogin.cs b/Plugins/RSBot.General/Components/AutoLogin.cs
+index 9bbabb7..7bcd467 100644
+--- a/Plugins/RSBot.General/Components/AutoLogin.cs
++++ b/Plugins/RSBot.General/Components/AutoLogin.cs
+@@ -53,0 +54,3 @@ internal static class AutoLogin
++        var selectedAccountName = !string.IsNullOrWhiteSpace(ProfileManager.SelectedAccount)
++            ? ProfileManager.SelectedAccount
++            : GlobalConfig.Profile.Bot.AutoLoginAccountUsername;
+@@ -55 +58 @@ internal static class AutoLogin
+-            p.Username == GlobalConfig.Profile.Bot.AutoLoginAccountUsername
++            string.Equals(p.Username, selectedAccountName, StringComparison.OrdinalIgnoreCase)

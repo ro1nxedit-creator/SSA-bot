@@ -1,0 +1,16 @@
+# Node / Vite
+node_modules/
+dist/
+
+# Rust / Tauri
+src-tauri/target/
+
+# Generated embedded engine and temporary upstream checkout
+build/
+release-assets/
+*.log
+
+# Local environment files
+.env
+.env.*
+!.env.example
