@@ -47,6 +47,38 @@ jobs:
             "SSABot.exe was not produced." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
           }
 
+      - name: Smoke test the produced exe
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "dist/SSABot.exe").Path
+
+          # 1) console path: the command line parser must answer
+          $help = & $exe --help 2>&1 | Out-String
+          $helpCode = $LASTEXITCODE
+          Write-Host "::notice title=help exit code::$helpCode"
+          if ($helpCode -ne 0) { throw "SSABot.exe --help exited with $helpCode" }
+          if ($help -notmatch "worker") { throw "help output does not contain the worker option" }
+
+          # 2) single file payload got extracted?
+          $payloadRoot = Join-Path $env:LOCALAPPDATA "SSABot/payload"
+          Write-Host "::notice title=payload extracted::$(Test-Path $payloadRoot)"
+          if (-not (Test-Path $payloadRoot)) { throw "the embedded payload was not extracted" }
+
+          # 3) the manager window must stay open
+          $process = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 25
+
+          if ($process.HasExited) {
+            throw "the manager exited with code $($process.ExitCode)"
+          }
+
+          $process.Refresh()
+          $title = $process.MainWindowTitle
+          Write-Host "::notice title=manager window title::$title"
+          if ([string]::IsNullOrWhiteSpace($title)) { throw "the manager has no window" }
+
+          Stop-Process -Id $process.Id -Force
+
       - name: Upload single exe
         uses: actions/upload-artifact@v4
         with:
