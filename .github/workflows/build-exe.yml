@@ -31,7 +31,20 @@ jobs:
 
       - name: Build single exe
         shell: pwsh
-        run: ./scripts/build-onefile.ps1 -SelfContained
+        run: |
+          try {
+            ./scripts/build-onefile.ps1 -SelfContained 2>&1 | Tee-Object -FilePath build-onefile.log | Out-Host
+          } catch {
+            $message = ($_.Exception.Message -replace "`r?`n", " | ")
+            if ($message.Length -gt 800) { $message = $message.Substring(0, 800) }
+            Write-Host "::warning title=BUILD FAILED::$message"
+            if (Test-Path build-onefile.log) {
+              $tail = ((Get-Content build-onefile.log -Tail 15) -join " | ")
+              if ($tail.Length -gt 800) { $tail = $tail.Substring(0, 800) }
+              Write-Host "::warning title=BUILD LOG TAIL::$tail"
+            }
+            throw
+          }
 
       - name: Report build output
         if: always()

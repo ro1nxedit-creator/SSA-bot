@@ -129,8 +129,12 @@ function Publish-SSABot {
         "-o", $OutDir
     )
 
-    & dotnet @publishArgs
-    if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed for $OutDir." }
+    $publishLog = Join-Path $dist ("publish-" + (Split-Path $OutDir -Leaf) + ".log")
+    & dotnet @publishArgs 2>&1 | Tee-Object -FilePath $publishLog | Out-Host
+    if ($LASTEXITCODE -ne 0) {
+        $tail = (Get-Content $publishLog -Tail 20) -join " | "
+        throw "dotnet publish failed for $OutDir : $tail"
+    }
 
     $produced = Join-Path $OutDir "SSABot.exe"
     if (-not (Test-Path $produced)) { throw "dotnet publish did not produce SSABot.exe" }
@@ -141,7 +145,7 @@ function Publish-SSABot {
     $size = [math]::Round((Get-Item $target).Length / 1MB, 1)
     Write-Host "      $ExeName : $size MB"
 
-    return $OutDir
+    Write-Output $OutDir
 }
 
 Write-Host "[5/5] Publishing the single executable (needs .NET 8 Desktop Runtime)..."
