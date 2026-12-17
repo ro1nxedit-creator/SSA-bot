@@ -68,8 +68,11 @@ jobs:
         shell: pwsh
         run: |
           Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile dotnet-install.ps1
-          ./dotnet-install.ps1 -Channel 8.0 -Runtime windowsdesktop -Architecture x86 -InstallDir "C:/Program Files/dotnet"
-          & "C:/Program Files/dotnet/dotnet.exe" --list-runtimes | Select-String "WindowsDesktop"
+          $x86Root = "C:/Program Files (x86)/dotnet"
+          ./dotnet-install.ps1 -Channel 8.0 -Runtime dotnet -Architecture x86 -InstallDir $x86Root
+          ./dotnet-install.ps1 -Channel 8.0 -Runtime windowsdesktop -Architecture x86 -InstallDir $x86Root
+          Get-ChildItem "$x86Root/shared" -Recurse -Filter "*.dll" -ErrorAction SilentlyContinue |
+            Select-Object -First 5 -ExpandProperty FullName
 
       - name: Smoke test the produced exe
         shell: pwsh

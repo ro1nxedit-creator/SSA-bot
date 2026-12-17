@@ -10,14 +10,22 @@ account) and a right hand sidebar with the bot controls of the selected account.
 
 ## ⬇️ التحميل / Download
 
-* **الملف الجاهز (exe واحد، ~85 ميجا):**
-  [Releases](https://github.com/ro1nxedit-creator/SSA-bot/releases) → `SSABot.exe`
-  (نسخة البورتابل `SSABot-portable.zip` موجودة في نفس المكان).
+من صفحة [Releases](https://github.com/ro1nxedit-creator/SSA-bot/releases):
+
+| الملف | الحجم | محتاج إيه؟ |
+| --- | --- | --- |
+| `SSABot.exe` | **~30 ميجا** | .NET 8 **Desktop Runtime (x86)** — [تحميل](https://dotnet.microsoft.com/download/dotnet/8.0) |
+| `SSABot-selfcontained.exe` | ~80 ميجا | مفيش، كل حاجة جوّه الملف |
+| `SSABot-portable.zip` | ~200 ميجا | نسخة البورتابل الكلاسيكية (exe + Data + User) |
+
+* لو عندك .NET 8 مسطّب (أو Visual Studio 2022) خد `SSABot.exe` الصغير.
+* لو مش متأكد أو بيطلعلك رسالة إن الـ runtime ناقص، خد `SSABot-selfcontained.exe`.
+* في الحالتين: ملف واحد بس، شغّله من فولدر ليه صلاحية كتابة (مش `Program Files`).
+  أول تشغيل بيفكّ بيانات البوت في `%LOCALAPPDATA%\SSABot\payload\<version>\`
+  والإعدادات واللوجات في فولدر `User` جنب الـ exe.
 * أو من **Actions** → آخر تشغيل ناجح لـ *Build single exe* → artifact `SSABot-single-exe`.
 
 > الـ exe بيتم بناؤه واختباره تلقائياً على ويندوز (تشغيل المدير + تشغيل worker + فتح الـ pipe).
-
----
 
 ## المميزات / Features
 
