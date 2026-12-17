@@ -6,7 +6,12 @@ on:
     branches:
       - main
       - "arena/**"
+    tags:
+      - "v*"
   pull_request:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -28,6 +33,20 @@ jobs:
         shell: pwsh
         run: ./scripts/build-onefile.ps1
 
+      - name: Report build output
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path dist/SSABot.exe) {
+            $size = [math]::Round((Get-Item dist/SSABot.exe).Length / 1MB, 1)
+            "### SSABot.exe`n- size: **$size MB**`n" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+            Get-ChildItem dist -File | ForEach-Object {
+              "- $($_.Name) : $([math]::Round($_.Length / 1MB, 1)) MB" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+            }
+          } else {
+            "SSABot.exe was not produced." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          }
+
       - name: Upload single exe
         uses: actions/upload-artifact@v4
         with:
@@ -43,3 +62,11 @@ jobs:
           path: |
             dist/SSABot-portable.zip
           if-no-files-found: warn
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/SSABot.exe
+            dist/SSABot-portable.zip
