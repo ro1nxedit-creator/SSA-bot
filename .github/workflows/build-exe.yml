@@ -1,0 +1,222 @@
+name: Build single exe
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - "arena/**"
+    tags:
+      - "v*"
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build single exe
+        shell: pwsh
+        run: |
+          try {
+            ./scripts/build-onefile.ps1 -SelfContained 2>&1 | Tee-Object -FilePath build-onefile.log | Out-Host
+          } catch {
+            $message = ($_.Exception.Message -replace "`r?`n", " | ")
+            if ($message.Length -gt 800) { $message = $message.Substring(0, 800) }
+            Write-Host "::warning title=BUILD FAILED::$message"
+            if (Test-Path build-onefile.log) {
+              $tail = ((Get-Content build-onefile.log -Tail 15) -join " | ")
+              if ($tail.Length -gt 800) { $tail = $tail.Substring(0, 800) }
+              Write-Host "::warning title=BUILD LOG TAIL::$tail"
+            }
+            throw
+          }
+
+      - name: Report build output
+        if: always()
+        shell: pwsh
+        run: |
+          Get-ChildItem dist -File | ForEach-Object {
+            Write-Host "::warning title=SIZE $($_.Name)::$([math]::Round($_.Length / 1MB, 1)) MB"
+          }
+          if (Test-Path dist/SSABot.exe) {
+            $size = [math]::Round((Get-Item dist/SSABot.exe).Length / 1MB, 1)
+            "### SSABot.exe`n- size: **$size MB**`n" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+            Get-ChildItem dist -File | ForEach-Object {
+              "- $($_.Name) : $([math]::Round($_.Length / 1MB, 1)) MB" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+            }
+          } else {
+            "SSABot.exe was not produced." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          }
+
+      - name: Install x86 desktop runtime (for the small exe)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile dotnet-install.ps1
+          $x86Root = "C:/Program Files (x86)/dotnet"
+          ./dotnet-install.ps1 -Channel 8.0 -Runtime dotnet -Architecture x86 -InstallDir $x86Root
+          ./dotnet-install.ps1 -Channel 8.0 -Runtime windowsdesktop -Architecture x86 -InstallDir $x86Root
+          $found = @(Get-ChildItem "$x86Root/shared" -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+          Write-Host "::warning title=X86 RUNTIME::$(($found -join ', '))"
+          Write-Host "DOTNET_ROOT_X86=$x86Root" >> $env:GITHUB_ENV
+
+      - name: Smoke test the produced exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          $problems = @()
+
+          function Note([string]$title, [string]$message) {
+            $clean = ($message -replace "`r?`n", " | ")
+            if ($clean.Length -gt 900) { $clean = $clean.Substring(0, 900) }
+            Write-Host "::warning title=$title::$clean"
+          }
+
+          $smallExe = (Resolve-Path "dist/SSABot.exe").Path
+          $bigExe = (Resolve-Path "dist/SSABot-selfcontained.exe").Path
+
+          # The small exe needs the x86 .NET 8 desktop runtime: use it when it works here.
+          $exe = $bigExe
+          if (-not $env:DOTNET_ROOT_X86) { $env:DOTNET_ROOT_X86 = "C:/Program Files (x86)/dotnet" }
+          $smallHelp = Start-Process -FilePath $smallExe -ArgumentList "--help" -PassThru -Wait `
+              -RedirectStandardOutput small-help.txt -RedirectStandardError small-help.err.txt
+          $smallOut = if (Test-Path small-help.txt) { Get-Content small-help.txt -Raw } else { "" }
+          if (Test-Path small-help.err.txt) { $smallOut += Get-Content small-help.err.txt -Raw }
+
+          Note "SMOKE small exe exit" "$($smallHelp.ExitCode)"
+
+          # CommandLineParser reports --help as a parse failure, so 1 is fine.
+          if ($smallHelp.ExitCode -in 0, 1 -and $smallOut -match "worker") {
+            $exe = $smallExe
+            Note "SMOKE small exe" "works, using it for the manager/worker test"
+          } else {
+            Note "SMOKE small exe" "not runnable here (x86 desktop runtime), falling back to the self contained exe"
+          }
+          Remove-Item help.out.txt, help.err.txt -ErrorAction SilentlyContinue
+
+          # 1) console path
+          $help = Start-Process -FilePath $exe -ArgumentList "--help" -PassThru -Wait `
+              -RedirectStandardOutput help.out.txt -RedirectStandardError help.err.txt
+          $helpOut = if (Test-Path help.out.txt) { Get-Content help.out.txt -Raw } else { "" }
+          $helpErr = if (Test-Path help.err.txt) { Get-Content help.err.txt -Raw } else { "" }
+
+          Note "SMOKE help exit" "$($help.ExitCode)"
+          Note "SMOKE help stdout" "$helpOut"
+          Note "SMOKE help stderr" "$helpErr"
+
+          # CommandLineParser reports --help as a parse failure (exit code 1) by design.
+          if ($help.ExitCode -ne 0 -and $help.ExitCode -ne 1) { $problems += "help exit code $($help.ExitCode)" }
+          if ($helpOut -notmatch "worker") { $problems += "help output misses the worker option" }
+
+          # 2) embedded payload extraction
+          $payloadRoot = Join-Path $env:LOCALAPPDATA "SSABot/payload"
+          $extracted = Test-Path $payloadRoot
+          Note "SMOKE payload extracted" "$extracted -> $payloadRoot"
+          if ($extracted) {
+            Note "SMOKE payload content" ((Get-ChildItem $payloadRoot -Recurse -Depth 2 -Directory | Select-Object -First 8 | ForEach-Object { $_.Name }) -join ", ")
+          } else {
+            $problems += "payload was not extracted"
+          }
+
+          # 3) manager window
+          Remove-Item manager.err.txt -ErrorAction SilentlyContinue
+          $manager = Start-Process -FilePath $exe -PassThru -RedirectStandardError manager.err.txt
+          Start-Sleep -Seconds 25
+          $manager.Refresh()
+
+          if ($manager.HasExited) {
+            $err = if (Test-Path manager.err.txt) { Get-Content manager.err.txt -Raw } else { "" }
+            Note "SMOKE manager crashed" "exit=$($manager.ExitCode) stderr=$err"
+            $problems += "manager exited with $($manager.ExitCode)"
+          } else {
+            Note "SMOKE manager title" "$($manager.MainWindowTitle)"
+            if ([string]::IsNullOrWhiteSpace($manager.MainWindowTitle)) {
+              $problems += "manager window has no title"
+            }
+            Stop-Process -Id $manager.Id -Force
+          }
+
+          # 4) worker mode: hidden bot process must boot and open its slot pipe
+          Remove-Item worker.err.txt -ErrorAction SilentlyContinue
+          $worker = Start-Process -FilePath $exe `
+              -ArgumentList "--worker", "--slot", "smoke", "--profile", "Default" `
+              -PassThru -RedirectStandardError worker.err.txt
+          Start-Sleep -Seconds 30
+          $worker.Refresh()
+
+          $pipes = @(Get-ChildItem \\.\pipe\ -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "*SSABot.Slot*" })
+          Note "SMOKE worker pipes" (($pipes | ForEach-Object { $_.Name }) -join ", ")
+          Note "SMOKE worker alive" "$(-not $worker.HasExited)"
+
+          if ($pipes.Count -eq 0) { $problems += "worker did not open its slot pipe" }
+
+          $bootErrors = @(Get-ChildItem $payloadRoot -Recurse -Filter "boot-error.log" -ErrorAction SilentlyContinue)
+          foreach ($bootError in $bootErrors) {
+            Note "SMOKE boot-error" (Get-Content $bootError.FullName -Raw)
+          }
+
+          if ($worker.HasExited) {
+            $err = if (Test-Path worker.err.txt) { Get-Content worker.err.txt -Raw } else { "" }
+            Note "SMOKE worker crash" "exit=$($worker.ExitCode) stderr=$err"
+            $problems += "worker exited with $($worker.ExitCode)"
+          } else {
+            Stop-Process -Id $worker.Id -Force
+          }
+
+          Remove-Item -Recurse -Force (Join-Path (Split-Path $exe) "User") -ErrorAction SilentlyContinue
+
+          if ($problems.Count -gt 0) {
+            throw ("smoke test problems: " + ($problems -join "; "))
+          }
+
+      - name: Upload single exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: SSABot-single-exe
+          path: |
+            dist/SSABot.exe
+            dist/SSABot-selfcontained.exe
+          if-no-files-found: error
+
+      - name: Upload portable build
+        uses: actions/upload-artifact@v4
+        with:
+          name: SSABot-portable
+          path: |
+            dist/SSABot-portable.zip
+          if-no-files-found: warn
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "SSA Bot ${{ github.ref_name }} (multi account)"
+          prerelease: true
+          body: |
+            Multi account build of SSA Bot (based on OasisBot).
+
+            * `SSABot.exe` - small single executable (manager window + bot + all data).
+              Needs the .NET 8 **Desktop Runtime (x86)**:
+              https://dotnet.microsoft.com/download/dotnet/8.0
+            * `SSABot-selfcontained.exe` - same program with the .NET runtime inside,
+              no prerequisites, bigger download.
+            * `SSABot-portable.zip` - same program in a classic folder layout.
+          files: |
+            dist/SSABot.exe
+            dist/SSABot-selfcontained.exe
+            dist/SSABot-portable.zip
