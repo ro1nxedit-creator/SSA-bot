@@ -8,6 +8,17 @@ account) and a right hand sidebar with the bot controls of the selected account.
 
 ---
 
+## ⬇️ التحميل / Download
+
+* **الملف الجاهز (exe واحد، ~85 ميجا):**
+  [Releases](https://github.com/ro1nxedit-creator/SSA-bot/releases) → `SSABot.exe`
+  (نسخة البورتابل `SSABot-portable.zip` موجودة في نفس المكان).
+* أو من **Actions** → آخر تشغيل ناجح لـ *Build single exe* → artifact `SSABot-single-exe`.
+
+> الـ exe بيتم بناؤه واختباره تلقائياً على ويندوز (تشغيل المدير + تشغيل worker + فتح الـ pipe).
+
+---
+
 ## المميزات / Features
 
 | | |
