@@ -1,0 +1,45 @@
+name: Build single exe
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - "arena/**"
+  pull_request:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build single exe
+        shell: pwsh
+        run: ./scripts/build-onefile.ps1
+
+      - name: Upload single exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: SSABot-single-exe
+          path: |
+            dist/SSABot.exe
+          if-no-files-found: error
+
+      - name: Upload portable build
+        uses: actions/upload-artifact@v4
+        with:
+          name: SSABot-portable
+          path: |
+            dist/SSABot-portable.zip
+          if-no-files-found: warn
