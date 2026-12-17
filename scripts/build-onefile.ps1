@@ -121,7 +121,6 @@ function Publish-SSABot {
         "-p:PlatformTarget=x86",
         "-p:PublishSingleFile=true",
         "-p:IncludeNativeLibrariesForSelfExtract=true",
-        "-p:EnableCompressionInSingleFile=true",
         "-p:DebugType=None",
         "-p:DebugSymbols=false",
         "-p:SatelliteResourceLanguages=en",
@@ -130,6 +129,11 @@ function Publish-SSABot {
     )
 
     $publishLog = Join-Path $dist ("publish-" + (Split-Path $OutDir -Leaf) + ".log")
+    # Compression inside the bundle is only supported for self contained applications.
+    if ($WithRuntime) {
+        $publishArgs += "-p:EnableCompressionInSingleFile=true"
+    }
+
     & dotnet @publishArgs 2>&1 | Tee-Object -FilePath $publishLog | Out-Host
     if ($LASTEXITCODE -ne 0) {
         $tail = (Get-Content $publishLog -Tail 20) -join " | "
