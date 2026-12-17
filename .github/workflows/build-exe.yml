@@ -50,34 +50,62 @@ jobs:
       - name: Smoke test the produced exe
         shell: pwsh
         run: |
-          $exe = (Resolve-Path "dist/SSABot.exe").Path
+          $ErrorActionPreference = "Continue"
+          $problems = @()
 
-          # 1) console path: the command line parser must answer
-          $help = & $exe --help 2>&1 | Out-String
-          $helpCode = $LASTEXITCODE
-          Write-Host "::notice title=help exit code::$helpCode"
-          if ($helpCode -ne 0) { throw "SSABot.exe --help exited with $helpCode" }
-          if ($help -notmatch "worker") { throw "help output does not contain the worker option" }
-
-          # 2) single file payload got extracted?
-          $payloadRoot = Join-Path $env:LOCALAPPDATA "SSABot/payload"
-          Write-Host "::notice title=payload extracted::$(Test-Path $payloadRoot)"
-          if (-not (Test-Path $payloadRoot)) { throw "the embedded payload was not extracted" }
-
-          # 3) the manager window must stay open
-          $process = Start-Process -FilePath $exe -PassThru
-          Start-Sleep -Seconds 25
-
-          if ($process.HasExited) {
-            throw "the manager exited with code $($process.ExitCode)"
+          function Note([string]$title, [string]$message) {
+            $clean = ($message -replace "`r?`n", " | ")
+            if ($clean.Length -gt 900) { $clean = $clean.Substring(0, 900) }
+            Write-Host "::warning title=$title::$clean"
           }
 
-          $process.Refresh()
-          $title = $process.MainWindowTitle
-          Write-Host "::notice title=manager window title::$title"
-          if ([string]::IsNullOrWhiteSpace($title)) { throw "the manager has no window" }
+          $exe = (Resolve-Path "dist/SSABot.exe").Path
+          Remove-Item help.out.txt, help.err.txt -ErrorAction SilentlyContinue
 
-          Stop-Process -Id $process.Id -Force
+          # 1) console path
+          $help = Start-Process -FilePath $exe -ArgumentList "--help" -PassThru -Wait `
+              -RedirectStandardOutput help.out.txt -RedirectStandardError help.err.txt
+          $helpOut = if (Test-Path help.out.txt) { Get-Content help.out.txt -Raw } else { "" }
+          $helpErr = if (Test-Path help.err.txt) { Get-Content help.err.txt -Raw } else { "" }
+
+          Note "SMOKE help exit" "$($help.ExitCode)"
+          Note "SMOKE help stdout" "$helpOut"
+          Note "SMOKE help stderr" "$helpErr"
+
+          if ($help.ExitCode -ne 0) { $problems += "help exit code $($help.ExitCode)" }
+          if ($helpOut -notmatch "worker") { $problems += "help output misses the worker option" }
+
+          # 2) embedded payload extraction
+          $payloadRoot = Join-Path $env:LOCALAPPDATA "SSABot/payload"
+          $extracted = Test-Path $payloadRoot
+          Note "SMOKE payload extracted" "$extracted -> $payloadRoot"
+          if ($extracted) {
+            Note "SMOKE payload content" ((Get-ChildItem $payloadRoot -Recurse -Depth 2 -Directory | Select-Object -First 8 | ForEach-Object { $_.Name }) -join ", ")
+          } else {
+            $problems += "payload was not extracted"
+          }
+
+          # 3) manager window
+          Remove-Item manager.err.txt -ErrorAction SilentlyContinue
+          $manager = Start-Process -FilePath $exe -PassThru -RedirectStandardError manager.err.txt
+          Start-Sleep -Seconds 25
+          $manager.Refresh()
+
+          if ($manager.HasExited) {
+            $err = if (Test-Path manager.err.txt) { Get-Content manager.err.txt -Raw } else { "" }
+            Note "SMOKE manager crashed" "exit=$($manager.ExitCode) stderr=$err"
+            $problems += "manager exited with $($manager.ExitCode)"
+          } else {
+            Note "SMOKE manager title" "$($manager.MainWindowTitle)"
+            if ([string]::IsNullOrWhiteSpace($manager.MainWindowTitle)) {
+              $problems += "manager window has no title"
+            }
+            Stop-Process -Id $manager.Id -Force
+          }
+
+          if ($problems.Count -gt 0) {
+            throw ("smoke test problems: " + ($problems -join "; "))
+          }
 
       - name: Upload single exe
         uses: actions/upload-artifact@v4
