@@ -71,8 +71,9 @@ jobs:
           $x86Root = "C:/Program Files (x86)/dotnet"
           ./dotnet-install.ps1 -Channel 8.0 -Runtime dotnet -Architecture x86 -InstallDir $x86Root
           ./dotnet-install.ps1 -Channel 8.0 -Runtime windowsdesktop -Architecture x86 -InstallDir $x86Root
-          Get-ChildItem "$x86Root/shared" -Recurse -Filter "*.dll" -ErrorAction SilentlyContinue |
-            Select-Object -First 5 -ExpandProperty FullName
+          $found = @(Get-ChildItem "$x86Root/shared" -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+          Write-Host "::warning title=X86 RUNTIME::$(($found -join ', '))"
+          Write-Host "DOTNET_ROOT_X86=$x86Root" >> $env:GITHUB_ENV
 
       - name: Smoke test the produced exe
         shell: pwsh
@@ -91,6 +92,7 @@ jobs:
 
           # The small exe needs the x86 .NET 8 desktop runtime: use it when it works here.
           $exe = $bigExe
+          if (-not $env:DOTNET_ROOT_X86) { $env:DOTNET_ROOT_X86 = "C:/Program Files (x86)/dotnet" }
           $smallHelp = Start-Process -FilePath $smallExe -ArgumentList "--help" -PassThru -Wait `
               -RedirectStandardOutput small-help.txt -RedirectStandardError small-help.err.txt
           $smallOut = if (Test-Path small-help.txt) { Get-Content small-help.txt -Raw } else { "" }
