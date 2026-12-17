@@ -1,9 +1,11 @@
 # Builds the "one file" distribution of SSA Bot.
 #
-#   powershell -ExecutionPolicy Bypass -File .\scripts\build-onefile.ps1
+#   powershell -ExecutionPolicy Bypass -File .\scripts\build-onefile.ps1               # small exe (.NET 8 needed)
+#   powershell -ExecutionPolicy Bypass -File .\scripts\build-onefile.ps1 -SelfContained # + the big, standalone exe
 #
 # Result:
-#   dist\SSABot.exe               -> single executable (bot + manager + data payload)
+#   dist\SSABot.exe               -> single executable, needs the .NET 8 Desktop Runtime (x86)
+#   dist\SSABot-selfcontained.exe -> single executable with the runtime inside (only with -SelfContained)
 #   dist\SSABot-portable.zip      -> classic portable folder (exe + Data + User)
 #
 # Requirements: .NET 8 SDK, Visual Studio 2022 (MSBuild + C++ workload), internet access for NuGet.
@@ -11,6 +13,8 @@
 param(
     [string]$Configuration = "Release",
     [string]$DistPath = "dist",
+    [switch]$SelfContained,
+    [switch]$SkipPython,
     [switch]$SkipPortable
 )
 
@@ -66,6 +70,12 @@ if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
 New-Item -ItemType Directory -Force -Path $staging | Out-Null
 
 Copy-Item -Recurse -Force (Join-Path $build "Data") (Join-Path $staging "Data")
+New-Item -ItemType Directory -Force -Path (Join-Path $staging "Data\Logs") | Out-Null
+
+if ($SkipPython -and (Test-Path (Join-Path $staging "Data\Python"))) {
+    Remove-Item -Recurse -Force (Join-Path $staging "Data\Python")
+    Write-Host "      python runtime skipped (-SkipPython)"
+}
 
 $nativeFiles = @("Client.Library.dll", "XigncodeHost.exe", "XigncodeHost.pdb")
 foreach ($native in $nativeFiles) {
@@ -89,32 +99,66 @@ else {
     Compress-Archive -Path (Join-Path $staging "*") -DestinationPath $zip -CompressionLevel Optimal
 }
 
-Write-Host "      payload: $([math]::Round((Get-Item $zip).Length / 1MB, 1)) MB"
+$payloadMb = [math]::Round((Get-Item $zip).Length / 1MB, 1)
+Write-Host "      payload: $payloadMb MB"
 
 # ---------------------------------------------------------------- 5/5 publish
-Write-Host "[5/5] Publishing the single executable..."
-$onefile = Join-Path $dist "onefile"
-if (Test-Path $onefile) { Remove-Item -Recurse -Force $onefile }
+function Publish-SSABot {
+    param(
+        [string]$OutDir,
+        [bool]$WithRuntime,
+        [string]$ExeName
+    )
 
-dotnet publish (Join-Path $root "Application\OasisBot\OasisBot.csproj") `
-    -c $Configuration `
-    -r win-x86 `
-    --self-contained true `
-    -p:PlatformTarget=x86 `
-    -p:PublishSingleFile=true `
-    -p:IncludeNativeLibrariesForSelfExtract=true `
-    -p:EnableCompressionInSingleFile=true `
-    -p:DebugType=None `
-    -p:DebugSymbols=false `
-    "-p:SSABotPayload=$zip" `
-    -o $onefile
+    if (Test-Path $OutDir) { Remove-Item -Recurse -Force $OutDir }
 
-if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed." }
+    $publishArgs = @(
+        "publish",
+        (Join-Path $root "Application\OasisBot\OasisBot.csproj"),
+        "-c", $Configuration,
+        "-r", "win-x86",
+        "--self-contained", $(if ($WithRuntime) { "true" } else { "false" }),
+        "-p:PlatformTarget=x86",
+        "-p:PublishSingleFile=true",
+        "-p:IncludeNativeLibrariesForSelfExtract=true",
+        "-p:EnableCompressionInSingleFile=true",
+        "-p:DebugType=None",
+        "-p:DebugSymbols=false",
+        "-p:SatelliteResourceLanguages=en",
+        "-p:SSABotPayload=$zip",
+        "-o", $OutDir
+    )
 
-Copy-Item -Force (Join-Path $onefile "SSABot.exe") (Join-Path $dist "SSABot.exe")
+    & dotnet @publishArgs
+    if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed for $OutDir." }
 
-$leftovers = Get-ChildItem $onefile -File | Where-Object { $_.Name -ne "SSABot.exe" }
-if ($leftovers) {
+    $produced = Join-Path $OutDir "SSABot.exe"
+    if (-not (Test-Path $produced)) { throw "dotnet publish did not produce SSABot.exe" }
+
+    $target = Join-Path $dist $ExeName
+    Copy-Item -Force $produced $target
+
+    $size = [math]::Round((Get-Item $target).Length / 1MB, 1)
+    Write-Host "      $ExeName : $size MB"
+
+    return $OutDir
+}
+
+Write-Host "[5/5] Publishing the single executable (needs .NET 8 Desktop Runtime)..."
+$smallDir = Publish-SSABot -OutDir (Join-Path $dist "onefile") -WithRuntime $false -ExeName "SSABot.exe"
+
+$bigDir = $null
+if ($SelfContained) {
+    Write-Host "      publishing the self contained variant..."
+    $bigDir = Publish-SSABot -OutDir (Join-Path $dist "onefile-selfcontained") -WithRuntime $true -ExeName "SSABot-selfcontained.exe"
+}
+
+$leftovers = @()
+if (Test-Path $smallDir) {
+    $leftovers += Get-ChildItem $smallDir -File | Where-Object { $_.Name -ne "SSABot.exe" }
+}
+
+if ($leftovers.Count -gt 0) {
     Write-Host ""
     Write-Host "NOTE: the publish folder also contains these files. They are NOT needed by the"
     Write-Host "      single executable but you can ship them next to it if you prefer:"
@@ -129,12 +173,14 @@ if (-not $SkipPortable) {
     if (Test-Path $portableSource) { Remove-Item -Recurse -Force $portableSource }
     New-Item -ItemType Directory -Force -Path $portableSource | Out-Null
     Copy-Item -Recurse -Force (Join-Path $build "*") $portableSource
-    Copy-Item -Force (Join-Path $onefile "SSABot.exe") (Join-Path $portableSource "SSABot.exe")
+    Copy-Item -Force (Join-Path $dist "SSABot.exe") (Join-Path $portableSource "SSABot.exe")
+    if ($SelfContained) { Copy-Item -Force (Join-Path $dist "SSABot-selfcontained.exe") (Join-Path $portableSource "SSABot-selfcontained.exe") }
     Compress-Archive -Path (Join-Path $portableSource "*") -DestinationPath $portableZip -CompressionLevel Optimal
 }
 
 Write-Host ""
 Write-Host "Done."
-Write-Host "  single exe : $(Join-Path $dist 'SSABot.exe')"
-if (-not $SkipPortable) { Write-Host "  portable   : $(Join-Path $dist 'SSABot-portable.zip')" }
+Get-ChildItem $dist -File | ForEach-Object {
+    Write-Host ("  " + $_.Name.PadRight(30) + ([math]::Round($_.Length / 1MB, 1)).ToString().PadLeft(8) + " MB")
+}
 Write-Host ""

@@ -117,6 +117,8 @@ public static class WorkerHost
 
         try
         {
+            ConfigPaths.EnsureRuntimeDirectories();
+
             GeneralConfig.Load();
             GlobalConfig.Load();
 
@@ -145,38 +147,69 @@ public static class WorkerHost
             Kernel.Initialize();
             Game.Initialize();
 
-            if (!Kernel.PluginManager.LoadAssemblies())
+            // Plugins and botbases are not fatal: a single broken assembly must not prevent the
+            // account from logging in.
+            try
             {
-                Fail("could not load the plugins (Data/Plugins)");
-                return;
+                if (!Kernel.PluginManager.LoadAssemblies())
+                    Log.Error("[MultiAccount] The plugins could not be loaded completely.");
+            }
+            catch (Exception pluginError)
+            {
+                Log.Error("[MultiAccount] Plugin load failed: " + pluginError);
             }
 
-            if (!Kernel.BotbaseManager.LoadAssemblies())
-                Log.Warn("Could not load all botbases.");
+            try
+            {
+                if (!Kernel.BotbaseManager.LoadAssemblies())
+                    Log.Warn("[MultiAccount] The botbases could not be loaded completely.");
+            }
+            catch (Exception botbaseError)
+            {
+                Log.Error("[MultiAccount] Botbase load failed: " + botbaseError);
+            }
 
-            CommandManager.Initialize();
+            try
+            {
+                CommandManager.Initialize();
+            }
+            catch (Exception commandError)
+            {
+                Log.Warn("[MultiAccount] Command manager failed: " + commandError.Message);
+            }
 
             var silkroadDirectory = GlobalConfig.Profile.SilkroadDirectory;
             if (string.IsNullOrEmpty(silkroadDirectory))
             {
-                Fail("profile \"" + ProfileManager.SelectedProfile + "\" has no Silkroad folder configured");
+                Fail(
+                    "profile \"" + ProfileManager.SelectedProfile +
+                    "\" has no Silkroad folder configured. Open the account settings and select the folder "
+                    + "that contains sro_client.exe, media.pk2 and data.pk2."
+                );
                 return;
             }
 
             var dataLoaded = await Task.Run(() =>
             {
-                if (!Game.InitializeArchiveFiles())
-                    return false;
+                try
+                {
+                    if (!Game.InitializeArchiveFiles())
+                        return "the game data files (media.pk2 / data.pk2) could not be opened";
 
-                var progress = new BackgroundWorker();
-                Game.ReferenceManager.Load(GlobalConfig.Profile.TranslationIndex, progress);
+                    var progress = new BackgroundWorker();
+                    Game.ReferenceManager.Load(GlobalConfig.Profile.TranslationIndex, progress);
 
-                return true;
+                    return string.Empty;
+                }
+                catch (Exception dataError)
+                {
+                    return dataError.Message;
+                }
             });
 
-            if (!dataLoaded)
+            if (!string.IsNullOrEmpty(dataLoaded))
             {
-                Fail("could not read media.pk2 / data.pk2 (check the client folder and the pk2 key)");
+                Fail("could not load the game data: " + dataLoaded);
                 return;
             }
 
@@ -470,7 +503,7 @@ public static class WorkerHost
         }
         catch (Exception ex)
         {
-            Log.Error("Login failed: " + ex.Message);
+            Log.Error("Login failed: " + ex);
         }
     }
 
@@ -517,7 +550,7 @@ public static class WorkerHost
         }
         catch (Exception ex)
         {
-            Log.Error("Disconnect failed: " + ex.Message);
+            Log.Error("Disconnect failed: " + ex);
         }
     }
 

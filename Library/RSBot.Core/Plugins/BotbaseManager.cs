@@ -65,10 +65,7 @@ public class BotbaseManager
         }
         catch (Exception ex)
         {
-            File.WriteAllText(
-                Path.Combine(Kernel.DataPath, "Logs", "boot-error.log"),
-                $"The botbase manager encountered a problem: \n{ex.Message} at {ex.StackTrace}"
-            );
+            PluginManager.WriteBootError($"The botbase manager encountered a problem: \n{ex.Message} at {ex.StackTrace}");
             return false;
         }
     }

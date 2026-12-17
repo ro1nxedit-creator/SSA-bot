@@ -31,12 +31,15 @@ jobs:
 
       - name: Build single exe
         shell: pwsh
-        run: ./scripts/build-onefile.ps1
+        run: ./scripts/build-onefile.ps1 -SelfContained
 
       - name: Report build output
         if: always()
         shell: pwsh
         run: |
+          Get-ChildItem dist -File | ForEach-Object {
+            Write-Host "::warning title=SIZE $($_.Name)::$([math]::Round($_.Length / 1MB, 1)) MB"
+          }
           if (Test-Path dist/SSABot.exe) {
             $size = [math]::Round((Get-Item dist/SSABot.exe).Length / 1MB, 1)
             "### SSABot.exe`n- size: **$size MB**`n" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
@@ -59,7 +62,17 @@ jobs:
             Write-Host "::warning title=$title::$clean"
           }
 
-          $exe = (Resolve-Path "dist/SSABot.exe").Path
+          $smallExe = (Resolve-Path "dist/SSABot.exe").Path
+          $exe = (Resolve-Path "dist/SSABot-selfcontained.exe").Path
+
+          # The small exe needs the x86 .NET 8 desktop runtime, so only report it here.
+          try {
+            $smallHelp = Start-Process -FilePath $smallExe -ArgumentList "--help" -PassThru -Wait `
+                -RedirectStandardOutput small-help.txt -RedirectStandardError small-help.err.txt
+            Note "SMOKE small exe exit" "$($smallHelp.ExitCode)"
+          } catch {
+            Note "SMOKE small exe" "$($_.Exception.Message)"
+          }
           Remove-Item help.out.txt, help.err.txt -ErrorAction SilentlyContinue
 
           # 1) console path
@@ -118,6 +131,11 @@ jobs:
 
           if ($pipes.Count -eq 0) { $problems += "worker did not open its slot pipe" }
 
+          $bootErrors = @(Get-ChildItem $payloadRoot -Recurse -Filter "boot-error.log" -ErrorAction SilentlyContinue)
+          foreach ($bootError in $bootErrors) {
+            Note "SMOKE boot-error" (Get-Content $bootError.FullName -Raw)
+          }
+
           if ($worker.HasExited) {
             $err = if (Test-Path worker.err.txt) { Get-Content worker.err.txt -Raw } else { "" }
             Note "SMOKE worker crash" "exit=$($worker.ExitCode) stderr=$err"
@@ -138,6 +156,7 @@ jobs:
           name: SSABot-single-exe
           path: |
             dist/SSABot.exe
+            dist/SSABot-selfcontained.exe
           if-no-files-found: error
 
       - name: Upload portable build
@@ -157,10 +176,13 @@ jobs:
           body: |
             Multi account build of SSA Bot (based on OasisBot).
 
-            * `SSABot.exe` - single executable: manager window + bot + all data.
-              Put it in its own writable folder and run it; the `User` folder with the
-              configuration and the logs is created next to it.
+            * `SSABot.exe` - small single executable (manager window + bot + all data).
+              Needs the .NET 8 **Desktop Runtime (x86)**:
+              https://dotnet.microsoft.com/download/dotnet/8.0
+            * `SSABot-selfcontained.exe` - same program with the .NET runtime inside,
+              no prerequisites, bigger download.
             * `SSABot-portable.zip` - same program in a classic folder layout.
           files: |
             dist/SSABot.exe
+            dist/SSABot-selfcontained.exe
             dist/SSABot-portable.zip

@@ -46,6 +46,7 @@ public static class BundledPayload
                     // Portable / developer layout.
                     Kernel.DataPath = localData;
                     Kernel.NativePath = Kernel.BasePath;
+                    ConfigPaths.EnsureRuntimeDirectories();
                     return;
                 }
 
@@ -81,6 +82,10 @@ public static class BundledPayload
                 PayloadRoot = root;
                 Kernel.DataPath = Path.Combine(root, "Data");
                 Kernel.NativePath = root;
+
+                // The packaged data folder does not contain empty folders, so create the writable
+                // ones (Logs, ...) right away.
+                ConfigPaths.EnsureRuntimeDirectories();
 
                 // Make sure native helpers (Client.Library.dll, XigncodeHost.exe, ...) are found.
                 var path = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;

@@ -75,12 +75,29 @@ public class PluginManager
         }
         catch (Exception ex)
         {
-            File.WriteAllText(
-                Path.Combine(Kernel.DataPath, "Logs", "boot-error.log"),
-                $"The plugin manager encountered a problem: \n{ex.Message} at {ex.StackTrace}"
-            );
+            WriteBootError($"The plugin manager encountered a problem: \n{ex.Message} at {ex.StackTrace}");
             return false;
         }
+    }
+
+    /// <summary>
+    ///     Writes the boot error file. Never throws: a missing Logs directory must not hide the
+    ///     original error (this happens on read only / freshly extracted data folders).
+    /// </summary>
+    internal static void WriteBootError(string text)
+    {
+        try
+        {
+            var directory = Path.Combine(Kernel.DataPath, "Logs");
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(Path.Combine(directory, "boot-error.log"), text);
+        }
+        catch
+        {
+            // ignored
+        }
+
+        Log.Error(text);
     }
 
     /// <summary>
