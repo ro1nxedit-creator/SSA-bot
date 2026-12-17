@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Runtime.Loader;
 using System.Text;
 using System.Threading;
 using RSBot.Core;
@@ -97,6 +99,107 @@ public static class BundledPayload
                 Debug.WriteLine("[BundledPayload] " + ex);
             }
         }
+    }
+
+    /// <summary>
+    ///     Plugins and botbases are loaded from the extracted data folder with
+    ///     <see cref="Assembly.LoadFrom" />. Their dependencies (RSBot.Core, SDUI, Newtonsoft.Json, ...)
+    ///     live inside the single file bundle, so the normal probing does not find them. This resolver
+    ///     looks the missing assemblies up in the bundle (by name) and, as a fallback, in the
+    ///     <c>Lib</c> folder of the payload / next to the executable.
+    /// </summary>
+    public static void RegisterAssemblyResolver()
+    {
+        try
+        {
+            AppDomain.CurrentDomain.AssemblyResolve += OnAssemblyResolve;
+            AssemblyLoadContext.Default.Resolving += OnResolving;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine("[BundledPayload] resolver: " + ex.Message);
+        }
+    }
+
+    private static Assembly OnAssemblyResolve(object sender, ResolveEventArgs args)
+    {
+        return Resolve(args?.Name);
+    }
+
+    private static Assembly OnResolving(AssemblyLoadContext context, AssemblyName name)
+    {
+        return Resolve(name?.FullName);
+    }
+
+    private static Assembly Resolve(string fullName)
+    {
+        if (string.IsNullOrEmpty(fullName))
+            return null;
+
+        string simpleName;
+
+        try
+        {
+            simpleName = new AssemblyName(fullName).Name;
+        }
+        catch
+        {
+            return null;
+        }
+
+        if (string.IsNullOrEmpty(simpleName))
+            return null;
+
+        // Already loaded? Then let the runtime deal with it.
+        foreach (var loaded in AppDomain.CurrentDomain.GetAssemblies())
+        {
+            try
+            {
+                if (string.Equals(loaded.GetName().Name, simpleName, StringComparison.OrdinalIgnoreCase))
+                    return null;
+            }
+            catch
+            {
+                // ignored
+            }
+        }
+
+        // 1) the bundle itself
+        try
+        {
+            return Assembly.Load(simpleName);
+        }
+        catch
+        {
+            // not part of the bundle
+        }
+
+        // 2) payload Lib folder / native folder / application folder
+        var candidates = new List<string>();
+
+        if (!string.IsNullOrEmpty(Kernel.DataPath))
+            candidates.Add(Path.Combine(Kernel.DataPath, "Lib"));
+
+        if (!string.IsNullOrEmpty(Kernel.NativePath))
+            candidates.Add(Kernel.NativePath);
+
+        candidates.Add(Kernel.BasePath);
+
+        foreach (var directory in candidates)
+        {
+            try
+            {
+                var path = Path.Combine(directory, simpleName + ".dll");
+                if (File.Exists(path))
+                    return Assembly.LoadFrom(path);
+            }
+            catch
+            {
+                // ignored
+            }
+        }
+
+        return null;
     }
 
     private static void Extract(Stream resource, string root)

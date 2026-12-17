@@ -43,7 +43,22 @@ public class PluginManager
             var files = Directory.GetFiles(InitialDirectory, "*.dll");
             foreach (var file in files)
             {
-                var (plugins, views) = GetExtensionsFromAssembly(file);
+                Dictionary<string, IPlugin> plugins;
+                Dictionary<string, IPluginView> views;
+
+                try
+                {
+                    (plugins, views) = GetExtensionsFromAssembly(file);
+                }
+                catch (Exception fileError)
+                {
+                    // One broken assembly must not stop the whole bot.
+                    WriteBootError(
+                        $"The plugin assembly {Path.GetFileName(file)} could not be loaded:"
+                        + Environment.NewLine + Environment.NewLine + fileError
+                    );
+                    continue;
+                }
 
                 foreach (var plugin in plugins)
                 {
@@ -75,7 +90,7 @@ public class PluginManager
         }
         catch (Exception ex)
         {
-            WriteBootError($"The plugin manager encountered a problem: \n{ex.Message} at {ex.StackTrace}");
+            WriteBootError("The plugin manager encountered a problem:" + Environment.NewLine + ex);
             return false;
         }
     }
@@ -90,7 +105,12 @@ public class PluginManager
         {
             var directory = Path.Combine(Kernel.DataPath, "Logs");
             Directory.CreateDirectory(directory);
-            File.WriteAllText(Path.Combine(directory, "boot-error.log"), text);
+
+            var entry =
+                DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + text
+                + Environment.NewLine + new string('-', 70) + Environment.NewLine;
+
+            File.AppendAllText(Path.Combine(directory, "boot-error.log"), entry);
         }
         catch
         {

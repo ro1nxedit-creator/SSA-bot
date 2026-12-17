@@ -95,6 +95,7 @@ internal static class Program
         // Resolve the data directory first: in the single file distribution the whole Data folder is
         // bundled inside the executable and extracted on the first start.
         BundledPayload.Init();
+        BundledPayload.RegisterAssemblyResolver();
 
         var parser = new Parser(with => with.HelpWriter = null);
         var parserResult = parser.ParseArguments<CommandLineOptions>(args);

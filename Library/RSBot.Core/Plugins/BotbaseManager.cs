@@ -41,7 +41,20 @@ public class BotbaseManager
 
             foreach (var file in Directory.GetFiles(DirectoryPath, "*.dll"))
             {
-                var result = GetExtensionsFromAssembly(file);
+                (Dictionary<string, IBotbase> bots, Dictionary<string, IBotbaseView> views) result;
+
+                try
+                {
+                    result = GetExtensionsFromAssembly(file);
+                }
+                catch (Exception fileError)
+                {
+                    PluginManager.WriteBootError(
+                        $"The botbase assembly {Path.GetFileName(file)} could not be loaded:"
+                        + Environment.NewLine + Environment.NewLine + fileError
+                    );
+                    continue;
+                }
 
                 foreach (var bot in result.bots)
                 {
@@ -65,7 +78,7 @@ public class BotbaseManager
         }
         catch (Exception ex)
         {
-            PluginManager.WriteBootError($"The botbase manager encountered a problem: \n{ex.Message} at {ex.StackTrace}");
+            PluginManager.WriteBootError("The botbase manager encountered a problem:" + Environment.NewLine + ex);
             return false;
         }
     }

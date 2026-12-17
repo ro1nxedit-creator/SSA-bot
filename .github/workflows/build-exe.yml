@@ -63,6 +63,14 @@ jobs:
             "SSABot.exe was not produced." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
           }
 
+      - name: Install x86 desktop runtime (for the small exe)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile dotnet-install.ps1
+          ./dotnet-install.ps1 -Channel 8.0 -Runtime windowsdesktop -Architecture x86 -InstallDir "C:/Program Files/dotnet"
+          & "C:/Program Files/dotnet/dotnet.exe" --list-runtimes | Select-String "WindowsDesktop"
+
       - name: Smoke test the produced exe
         shell: pwsh
         run: |
@@ -76,15 +84,21 @@ jobs:
           }
 
           $smallExe = (Resolve-Path "dist/SSABot.exe").Path
-          $exe = (Resolve-Path "dist/SSABot-selfcontained.exe").Path
+          $bigExe = (Resolve-Path "dist/SSABot-selfcontained.exe").Path
 
-          # The small exe needs the x86 .NET 8 desktop runtime, so only report it here.
-          try {
-            $smallHelp = Start-Process -FilePath $smallExe -ArgumentList "--help" -PassThru -Wait `
-                -RedirectStandardOutput small-help.txt -RedirectStandardError small-help.err.txt
-            Note "SMOKE small exe exit" "$($smallHelp.ExitCode)"
-          } catch {
-            Note "SMOKE small exe" "$($_.Exception.Message)"
+          # The small exe needs the x86 .NET 8 desktop runtime: use it when it works here.
+          $exe = $bigExe
+          $smallHelp = Start-Process -FilePath $smallExe -ArgumentList "--help" -PassThru -Wait `
+              -RedirectStandardOutput small-help.txt -RedirectStandardError small-help.err.txt
+          $smallOut = if (Test-Path small-help.txt) { Get-Content small-help.txt -Raw } else { "" }
+
+          Note "SMOKE small exe exit" "$($smallHelp.ExitCode)"
+
+          if ($smallHelp.ExitCode -eq 0 -and $smallOut -match "worker") {
+            $exe = $smallExe
+            Note "SMOKE small exe" "works, using it for the manager/worker test"
+          } else {
+            Note "SMOKE small exe" "not runnable here (x86 desktop runtime), falling back to the self contained exe"
           }
           Remove-Item help.out.txt, help.err.txt -ErrorAction SilentlyContinue
 
