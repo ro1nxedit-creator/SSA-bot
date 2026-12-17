@@ -72,7 +72,8 @@ jobs:
           Note "SMOKE help stdout" "$helpOut"
           Note "SMOKE help stderr" "$helpErr"
 
-          if ($help.ExitCode -ne 0) { $problems += "help exit code $($help.ExitCode)" }
+          # CommandLineParser reports --help as a parse failure (exit code 1) by design.
+          if ($help.ExitCode -ne 0 -and $help.ExitCode -ne 1) { $problems += "help exit code $($help.ExitCode)" }
           if ($helpOut -notmatch "worker") { $problems += "help output misses the worker option" }
 
           # 2) embedded payload extraction
@@ -102,6 +103,30 @@ jobs:
             }
             Stop-Process -Id $manager.Id -Force
           }
+
+          # 4) worker mode: hidden bot process must boot and open its slot pipe
+          Remove-Item worker.err.txt -ErrorAction SilentlyContinue
+          $worker = Start-Process -FilePath $exe `
+              -ArgumentList "--worker", "--slot", "smoke", "--profile", "Default" `
+              -PassThru -RedirectStandardError worker.err.txt
+          Start-Sleep -Seconds 30
+          $worker.Refresh()
+
+          $pipes = @(Get-ChildItem \\.\pipe\ -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "*SSABot.Slot*" })
+          Note "SMOKE worker pipes" (($pipes | ForEach-Object { $_.Name }) -join ", ")
+          Note "SMOKE worker alive" "$(-not $worker.HasExited)"
+
+          if ($pipes.Count -eq 0) { $problems += "worker did not open its slot pipe" }
+
+          if ($worker.HasExited) {
+            $err = if (Test-Path worker.err.txt) { Get-Content worker.err.txt -Raw } else { "" }
+            Note "SMOKE worker crash" "exit=$($worker.ExitCode) stderr=$err"
+            $problems += "worker exited with $($worker.ExitCode)"
+          } else {
+            Stop-Process -Id $worker.Id -Force
+          }
+
+          Remove-Item -Recurse -Force (Join-Path (Split-Path $exe) "User") -ErrorAction SilentlyContinue
 
           if ($problems.Count -gt 0) {
             throw ("smoke test problems: " + ($problems -join "; "))
