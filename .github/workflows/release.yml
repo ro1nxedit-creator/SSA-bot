@@ -86,7 +86,32 @@ jobs:
 
       - name: Build the bundled single-file executable
         shell: pwsh
-        run: .\scripts\build-one-exe.ps1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $buildLog = Join-Path $env:GITHUB_WORKSPACE 'build-one-exe.log'
+          try {
+            & .\scripts\build-one-exe.ps1 *>&1 | Tee-Object -FilePath $buildLog
+            if ($LASTEXITCODE -ne 0) { throw "Build script exited with code $LASTEXITCODE." }
+          }
+          catch {
+            $failure = $_.Exception.Message
+            $tail = if (Test-Path $buildLog) { (Get-Content $buildLog -Tail 60 | Out-String -Width 4096).Trim() } else { 'No build log was captured.' }
+            $summary = @"
+          ### Windows build failed
+
+          **Error:** $failure
+
+          **Build log tail:**
+          ````text
+          $tail
+          ````
+          "@
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $summary -Encoding utf8
+            $annotation = "$failure`n`n$tail"
+            $annotation = $annotation.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A').Replace(':', '%3A').Replace(',', '%2C')
+            Write-Output "::error title=Windows build failure::$annotation"
+            exit 1
+          }
 
       - name: Prepare release assets
         shell: pwsh
